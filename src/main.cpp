@@ -1,5 +1,11 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include "config.h"
+
+// Forward declarations for external modules
+extern void initControlTask();  // control_task.cpp
+extern void vesc_uart_init(HardwareSerial &serial);  // vesc_uart.cpp
+extern void vesc_uart_handle_input();  // vesc_uart.cpp
 
 int MTU_SIZE = 128;
 int PACKET_SIZE = MTU_SIZE - 3;
@@ -86,10 +92,14 @@ class MyCallbacks : public BLECharacteristicCallbacks
 void setup()
 {
   Serial.begin(115200);
-  Serial1.begin(115200, SERIAL_8N1, 20, 21); // RX=20, TX=21
+  
+  // Initialize brake input pin (active LOW)
+  pinMode(PIN_BRAKE_INPUT, INPUT_PULLUP);
+  
+  Serial1.begin(115200, SERIAL_8N1, PIN_SERIAL_RX, PIN_SERIAL_TX); // RX=16, TX=17 - VESC UART (shared for BLE and Control)
 
   // Create the BLE Device
-  NimBLEDevice::init("VescBLEBridge");
+  NimBLEDevice::init("VESCbikeESPcontrol");
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
 
   // Create the BLE Server
@@ -127,6 +137,14 @@ void setup()
 
   pAdvertising->start();
   ESP_LOGI(LOG_TAG_BLESERVER, "waiting a client connection to notify...");
+  
+  // Initialize VESC UART communication
+  // Uses Serial1 (shared with BLE via multiplexing)
+  vesc_uart_init(Serial1);
+  ESP_LOGI(LOG_TAG_BLESERVER, "VESC UART initialized on Serial1");
+  
+  // Initialize control task on core 1
+  initControlTask();
 }
 
 std::string vescBuffer;
@@ -134,6 +152,8 @@ std::string updateBuffer;
 
 void loop()
 {
+  // Process incoming VESC UART data (from both BLE and physical VESC)
+  vesc_uart_handle_input();
 
   if (Serial1.available())
   {
